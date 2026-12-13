@@ -343,7 +343,17 @@ describe("Stage P0 Regression Tests", () => {
     // axe results (scrollbars, wrapping, overlap) must not change per platform.
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     try {
+      // .output-container fades in from opacity 0 over 0.3s. Auditing mid-fade
+      // measures colors blended toward the page background and reports contrast
+      // failures that do not exist once the UI settles - which is why this
+      // passed on a fast machine and failed on CI. The stylesheet collapses
+      // durations under reduced-motion, so ask for that and then wait out any
+      // animation still running before running the audit.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
+      await page.evaluate(() =>
+        Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})))
+      );
 
       const axePath = path.resolve("node_modules/axe-core/axe.min.js");
       if (fs.existsSync(axePath)) {
@@ -383,6 +393,7 @@ describe("Stage P0 Regression Tests", () => {
             viewport: `${innerWidth}x${innerHeight}`,
             horizontalOverflow: de.scrollWidth > de.clientWidth,
             verticalScrollbar: de.scrollHeight > de.clientHeight,
+            animationsRunning: document.getAnimations().length,
           };
         });
 
