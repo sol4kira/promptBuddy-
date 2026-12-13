@@ -82,15 +82,16 @@ export class HistoryStore {
 
     let entry;
     if (existingIndex !== -1) {
-      // Prompt already exists: update lastUsedAt and move to front (replaces duplicate)
-      entry = this.entries[existingIndex];
-      entry.lastUsedAt = Date.now();
+      // Prompt already exists: create an updated copy (never mutate the previous
+      // object, which callers may still hold) and move it to the front.
+      entry = { ...this.entries[existingIndex], lastUsedAt: Date.now() };
 
       // Splice out and move to front of entries list
       this.entries.splice(existingIndex, 1);
       this.entries.unshift(entry);
 
-      // Refresh in LRU cache (moves node to head)
+      // Keep the id lookup and LRU pointing at the refreshed object
+      this.idMap.set(entry.id, entry);
       this.lru.put(entry.key, entry);
     } else {
       // New prompt: create entry with unique ID and timestamps

@@ -96,10 +96,53 @@ describe("Stage D, E, F, G: Server Routing, UX Navigation & Visual Cleanup", () 
     assert.equal(res.status, 200);
   });
 
+  test("sets security headers on HTML and API responses", async () => {
+    const res = await fetch(`${baseUrl}/`);
+    const csp = res.headers.get("content-security-policy");
+
+    assert.ok(csp, "expected a Content-Security-Policy header");
+    assert.ok(csp.includes("default-src 'self'"));
+    assert.ok(csp.includes("script-src 'self'"));
+    assert.ok(csp.includes("object-src 'none'"));
+    assert.ok(csp.includes("frame-ancestors 'none'"));
+    assert.ok(csp.includes("base-uri 'self'"));
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(
+      res.headers.get("referrer-policy"),
+      "strict-origin-when-cross-origin"
+    );
+    assert.ok(res.headers.get("permissions-policy"));
+    // HSTS must only be set on HTTPS responses, never on plain HTTP.
+    assert.equal(res.headers.get("strict-transport-security"), null);
+
+    const httpsRes = await fetch(`${baseUrl}/`, {
+      headers: { "x-forwarded-proto": "https" },
+    });
+    assert.equal(
+      httpsRes.headers.get("strict-transport-security"),
+      "max-age=31536000; includeSubDomains"
+    );
+
+    const apiRes = await fetch(`${baseUrl}/api/templates`);
+    assert.equal(apiRes.status, 200);
+    assert.ok(apiRes.headers.get("content-security-policy"));
+  });
+
   test("GET /nonexistent returns 404 with 404.html", async () => {
     const res = await fetch(`${baseUrl}/nonexistent`);
     assert.equal(res.status, 404);
     const text = await res.text();
     assert.ok(text.includes("404 ERROR") || text.includes("Page Not Found"));
+    // The page must stay CSP-safe: external script only, no inline handlers.
+    assert.ok(text.includes('src="/js/year.js"'));
+    assert.ok(
+      !/<script(?![^>]*\bsrc=)/i.test(text),
+      "404.html must not contain inline script blocks"
+    );
+    assert.ok(
+      !/\son[a-z]+\s*=/i.test(text),
+      "404.html must not contain inline event handlers"
+    );
   });
 });

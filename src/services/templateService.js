@@ -6,9 +6,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const dataPath = path.resolve(__dirname, "../data/templates.json");
 
-async function readTemplatesData() {
-  const content = await fs.readFile(dataPath, "utf-8");
-  return JSON.parse(content);
+// Freeze nested values too, so an optional template field (such as a nested
+// object or array) cannot be mutated by a caller that receives the cached data.
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) {
+      deepFreeze(value[key]);
+    }
+  }
+  return value;
+}
+
+// Templates are static seed data, so read and parse the file once per process.
+// A rejected read is not cached, letting a later request retry.
+let templatesPromise = null;
+
+function readTemplatesData() {
+  if (!templatesPromise) {
+    templatesPromise = fs
+      .readFile(dataPath, "utf-8")
+      .then((content) => deepFreeze(JSON.parse(content)))
+      .catch((err) => {
+        templatesPromise = null;
+        throw err;
+      });
+  }
+  return templatesPromise;
 }
 
 export async function getAllTemplates(category) {
@@ -17,8 +41,11 @@ export async function getAllTemplates(category) {
     return templates;
   }
   const targetCategory = category.trim().toLowerCase();
-  return templates.filter(
-    (t) => t.category && t.category.toLowerCase() === targetCategory
+  // The filter result is fresh on every call, so freeze it before handing it out.
+  return Object.freeze(
+    templates.filter(
+      (t) => t.category && t.category.toLowerCase() === targetCategory
+    )
   );
 }
 

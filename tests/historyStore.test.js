@@ -77,6 +77,38 @@ describe("Stage C: HistoryStore", () => {
     assert.equal(store.recent(5)[1].id, e2.id);
   });
 
+  test("add does not mutate the existing entry object when refreshing recency", () => {
+    const storage = createMockStorage();
+    const store = new HistoryStore(storage);
+
+    const original = store.add({
+      goal: "Explain immutable updates",
+      context: "Immutability",
+      style: "detail",
+    });
+    const originalTimestamp = original.lastUsedAt;
+
+    const refreshed = store.add({
+      goal: "Explain immutable updates",
+      context: "Immutability",
+      style: "detail",
+    });
+
+    assert.equal(refreshed.id, original.id);
+    assert.notEqual(refreshed, original, "refreshed entry must be a new object");
+    assert.equal(
+      original.lastUsedAt,
+      originalTimestamp,
+      "the previously returned entry must not be mutated"
+    );
+    assert.equal(store.all()[0], refreshed);
+    assert.equal(store.recent(5)[0], refreshed);
+    // search() resolves ids through idMap, so the refreshed object itself must be
+    // returned. Asserting only on the id would still pass with a stale idMap.
+    assert.equal(store.search("immutable")[0], refreshed);
+    assert.equal(store.search("immutable")[0].id, original.id);
+  });
+
   test("recent(n) returns at most 10 from LRU, newest first", () => {
     const storage = createMockStorage();
     const store = new HistoryStore(storage);
