@@ -38,7 +38,27 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run tests
-        run: npm test               # -> node --test
+        shell: bash
+        # pipefail keeps npm's exit code; without it tee would mask the failure.
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.log
+
+      # A failed test should name itself in the run summary and in the
+      # check-run annotations, instead of hiding inside a log you have to open.
+      - name: Name the failing test
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### Failing tests"
+            echo '```'
+            grep -E "^ *not ok|^✖|AssertionError|Error:|Could not launch" test-output.log | head -20
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^ *not ok|^✖|AssertionError" test-output.log | head -9 | while IFS= read -r line; do
+            echo "::error::$(printf '%s' "$line" | tr -d '%' | cut -c1-900)"
+          done
 
       - name: Upload test output on failure
         if: failure()
@@ -46,6 +66,7 @@ jobs:
         with:
           name: test-output
           path: |
+            test-output.log
             *.log
             test-results/
           if-no-files-found: ignore

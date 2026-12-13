@@ -105,7 +105,23 @@ describe("Stage P0 Regression Tests", () => {
   // ITEM 1: Stale prompt copy invalidation (C1)
   test("C1: Changing form via preset or inputs invalidates generated output and prevents stale copy", async () => {
     const context = await browser.newContext();
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // Deterministic clipboard: headless Linux has no system clipboard backend, so
+    // navigator.clipboard.readText() rejects there and the test would throw. Record
+    // what the app hands to writeText instead, which asserts the same thing on
+    // every OS without depending on the host clipboard.
+    await context.addInitScript(() => {
+      let copied = "";
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            copied = String(text);
+            window.__copiedText = copied;
+          },
+          readText: async () => copied,
+        },
+      });
+    });
     const page = await context.newPage();
 
     try {
@@ -129,14 +145,8 @@ describe("Stage P0 Regression Tests", () => {
       const toastText = await page.textContent("#toast");
       assert.ok(toastText.includes("Please generate a prompt first!"));
 
-      // Read clipboard
-      const clipboardText = await page.evaluate(async () => {
-        try {
-          return await navigator.clipboard.readText();
-        } catch {
-          return null;
-        }
-      });
+      // Nothing should have been handed to the clipboard yet
+      const clipboardText = await page.evaluate(() => window.__copiedText ?? null);
       if (clipboardText) {
         assert.ok(!clipboardText.includes("Original Prompt A"), "Clipboard should not contain stale Prompt A");
       }
@@ -149,9 +159,12 @@ describe("Stage P0 Regression Tests", () => {
 
       // Copy Prompt B
       await page.click("#copy");
-      const copiedClipboard = await page.evaluate(async () => {
-        return await navigator.clipboard.readText();
-      });
+      await page.waitForFunction(
+        () => (window.__copiedText || "").includes("Updated Prompt B"),
+        null,
+        { timeout: 3000 }
+      );
+      const copiedClipboard = await page.evaluate(() => window.__copiedText);
       assert.ok(copiedClipboard.includes("Updated Prompt B"), "Clipboard should contain Prompt B");
     } finally {
       await context.close();
