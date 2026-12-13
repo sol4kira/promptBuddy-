@@ -171,11 +171,85 @@ describe("Stage P0 Regression Tests", () => {
       await page.waitForSelector(".template-card");
       const cards = page.locator("#templatesGrid .template-card");
       const count = await cards.count();
-      assert.equal(count, 4, "Should display 4 template cards on history page");
+
+      // Assert against the API rather than a hardcoded number, so adding a
+      // template does not break the suite while a broken fetch or render still does.
+      const apiCount = await page.evaluate(async () => {
+        const res = await fetch("/api/templates");
+        const data = await res.json();
+        return data.templates.length;
+      });
+      assert.ok(apiCount > 0, "API should return templates");
+      assert.equal(
+        count,
+        apiCount,
+        "Should render one card per template returned by the API"
+      );
+
+      // Cards must be populated, not empty shells.
+      const titles = await cards.locator("h4").allTextContents();
+      assert.equal(titles.length, count);
+      assert.ok(
+        titles.every((title) => title.trim().length > 0),
+        "every template card needs a title"
+      );
 
       // Verify error state is not displayed
       const errorState = page.locator(".templates-error-state");
       assert.equal(await errorState.count(), 0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // v3: template quality and prompt assembly, end to end in the browser
+  test("v3: a template produces a structured prompt, and a preset clears its extras", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
+
+      await page.click("#navTemplatesBtn");
+      await page
+        .locator(".template-card", { hasText: "Code Review & Bug Hunt" })
+        .click();
+
+      assert.ok(
+        (await page.locator("#goal").inputValue()).length > 0,
+        "applying a template should fill the goal field"
+      );
+      assert.ok(
+        (await page.locator("#context").inputValue()).includes("Code under review"),
+        "a review template should provide a slot for the code"
+      );
+
+      await page.click("#generates");
+      const output = await page.locator("#output").textContent();
+
+      for (const expected of [
+        "## Role",
+        "You are a senior software engineer",
+        "## Task",
+        "## Context",
+        "## Output format",
+        "1) Findings table",
+        "## Requirements",
+        "## If information is missing",
+      ]) {
+        assert.ok(output.includes(expected), `prompt should contain ${expected}`);
+      }
+      assert.ok(
+        !output.includes("Target Audience:"),
+        "the old meta phrasing must be gone"
+      );
+
+      // A preset is not a template, so its role, format and constraints must not leak.
+      await page.click('.preset-btn[data-preset="Explain"]');
+      await page.click("#generates");
+      const presetOutput = await page.locator("#output").textContent();
+
+      assert.ok(presetOutput.startsWith("## Task"));
+      assert.ok(!presetOutput.includes("## Role"));
+      assert.ok(!presetOutput.includes("Findings table"));
     } finally {
       await page.close();
     }

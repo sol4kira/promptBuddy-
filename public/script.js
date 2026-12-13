@@ -1,8 +1,13 @@
 import { HistoryStore } from "./js/historyStore.js";
 import { formatTimeAgo } from "./js/time.js";
+import { buildPromptText } from "./js/promptBuilder.js";
 
 // Initialize the central history store
 const store = new HistoryStore();
+
+// The template whose role / format / constraints are currently attached to the
+// form. Cleared whenever the form is reset or filled from a non-template source.
+let activeTemplate = null;
 
 // Utility: Clean whitespace
 function cutWhiteSpace(text) {
@@ -94,6 +99,8 @@ function clearGoalError() {
 function applyPreset(name) {
   resetGeneratedState();
   clearGoalError();
+  // A preset is not a template, so drop any attached role / format / constraints.
+  activeTemplate = null;
   const goalInput = document.getElementById("goal");
   const contextInput = document.getElementById("context");
   const styleSelect = document.getElementById("style");
@@ -107,7 +114,7 @@ function applyPreset(name) {
     }
     if (styleSelect) styleSelect.value = "detail";
     if (audienceSelect) audienceSelect.value = "beginner";
-    if (lengthSelect) lengthSelect.value = "short";
+    if (lengthSelect) lengthSelect.value = "medium";
   } else if (name === "Summarize") {
     if (goalInput) goalInput.value = "Summarize the key points and takeaways";
     if (contextInput) {
@@ -123,7 +130,7 @@ function applyPreset(name) {
     }
     if (styleSelect) styleSelect.value = "example";
     if (audienceSelect) audienceSelect.value = "intermediate";
-    if (lengthSelect) lengthSelect.value = "short";
+    if (lengthSelect) lengthSelect.value = "medium";
   }
 
   updateCharCounter();
@@ -206,6 +213,9 @@ function selectTemplate(templateId) {
   const t = loadedTemplates.find((item) => item.id === templateId);
   if (!t) return;
 
+  // Attach the template's role / format / constraints to the generated prompt.
+  activeTemplate = t;
+
   const goalInput = document.getElementById("goal");
   const contextInput = document.getElementById("context");
   const styleSelect = document.getElementById("style");
@@ -228,7 +238,7 @@ function selectTemplate(templateId) {
   if (goalInput) goalInput.focus();
 }
 
-// Build Prompt String (preserved exactly)
+// Build the prompt text from the current form state
 function buildPrompt() {
   const goalInput = document.getElementById("goal");
   const contextInput = document.getElementById("context");
@@ -236,42 +246,14 @@ function buildPrompt() {
   const audienceSelect = document.getElementById("audience");
   const lengthSelect = document.getElementById("length");
 
-  const goal = cutWhiteSpace(goalInput ? goalInput.value : "");
-  const context = cutWhiteSpace(contextInput ? contextInput.value : "");
-  const style = styleSelect ? styleSelect.value : "concise";
-  const audience = audienceSelect ? audienceSelect.value : "beginner";
-  const length = lengthSelect ? lengthSelect.value : "short";
-
-  let prompt = "";
-  if (goal) {
-    prompt += "Task: " + goal + "\n\n";
-  } else {
-    prompt += "Task: Provide a helpful and comprehensive response.\n\n";
-  }
-
-  if (context) {
-    prompt += "Context: " + context + "\n\n";
-  }
-
-  const audienceLabel =
-    audience === "beginner" ? "Beginner" :
-    audience === "intermediate" ? "Intermediate" :
-    audience === "advanced" ? "Advanced" : "Expert";
-  prompt += `Target Audience: Write the prompt response for an audience level of ${audienceLabel}.\n`;
-
-  if (style === "concise") prompt += "Tone & Style: Give a concise and simple answer.\n";
-  if (style === "example") prompt += "Tone & Style: Provide clear, practical examples while answering.\n";
-  if (style === "detail") prompt += "Tone & Style: Give a detailed, structured, step-by-step explanation.\n";
-  if (style === "conversational") prompt += "Tone & Style: Use a friendly, conversational, and accessible tone.\n";
-  if (style === "academic") prompt += "Tone & Style: Maintain an academic, formal, and rigorously analytical style.\n";
-
-  if (length === "short") prompt += "Length: Keep the response small (1 to 3 concise lines/paragraphs).\n";
-  if (length === "medium") prompt += "Length: Keep the response medium (around 3 to 8 lines/paragraphs).\n";
-  if (length === "long") prompt += "Length: Provide a comprehensive, in-depth, and detailed answer.\n";
-
-  prompt += "\nGuideline: If any requirement is unclear, ask a targeted clarifying question before answering.";
-
-  return prompt;
+  return buildPromptText({
+    goal: cutWhiteSpace(goalInput ? goalInput.value : ""),
+    context: cutWhiteSpace(contextInput ? contextInput.value : ""),
+    style: styleSelect ? styleSelect.value : "concise",
+    audience: audienceSelect ? audienceSelect.value : "beginner",
+    length: lengthSelect ? lengthSelect.value : "short",
+    template: activeTemplate,
+  });
 }
 
 // Remove a prompt from recent prompts by ID
@@ -406,6 +388,8 @@ function renderRecentPrompts() {
 function loadSamplePrompt(goalText, style = "detail", audience = "beginner", length = "short", context = "") {
   resetGeneratedState();
   clearGoalError();
+  // Recents store the five form fields only, so no template extras apply.
+  activeTemplate = null;
   const goalInput = document.getElementById("goal");
   const contextInput = document.getElementById("context");
   const styleSelect = document.getElementById("style");
@@ -605,11 +589,13 @@ document.addEventListener("DOMContentLoaded", () => {
         output: outputElem ? outputElem.textContent : "",
         hasGeneratedPrompt,
         accordionOpen: contextAccordion ? contextAccordion.open : false,
+        template: activeTemplate,
       };
 
       // 2. Clear goal and context, reset character counter
       if (goalInput) goalInput.value = "";
       if (contextInput) contextInput.value = "";
+      activeTemplate = null;
       updateCharCounter();
 
       // 3. Collapse context accordion
@@ -648,6 +634,7 @@ document.addEventListener("DOMContentLoaded", () => {
           if (audienceSelect) audienceSelect.value = undoSnapshot.audience;
           if (lengthSelect) lengthSelect.value = undoSnapshot.length;
           if (contextAccordion) contextAccordion.open = undoSnapshot.accordionOpen;
+          activeTemplate = undoSnapshot.template;
           if (outputElem) outputElem.textContent = undoSnapshot.output;
           if (copyBtnText) copyBtnText.textContent = "Copy Prompt";
           hasGeneratedPrompt = undoSnapshot.hasGeneratedPrompt;
