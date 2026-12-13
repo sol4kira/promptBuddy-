@@ -1,0 +1,31 @@
+# Render Blueprint — deploy PromptBuddy as a Node web service.
+#
+# This must be a *Web Service*, not a Static Site:
+# a static site cannot run Express, so /api/health and /api/templates would 404.
+#
+# NOTE: render.yaml is only applied when a service is created from a Blueprint
+# (Dashboard -> New -> Blueprint). For an existing manually-created service,
+# apply the same values in Settings, or delete it and recreate from Blueprint.
+#
+# Two settings below were the actual crash causes on the live service:
+#   - branch: the service was tracking `backend` (the old flat prototype)
+#   - startCommand: it ran `node server.js`, but the entry point is src/server.js
+
+services:
+  - type: web
+    name: promptbuddy
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 24.21.0
+      - key: NODE_ENV
+        value: production
+      # PORT is injected by Render; src/server.js already reads process.env.PORT.
+      # TRUST_PROXY stays at its default (1 hop) — Render fronts the app with one proxy.
