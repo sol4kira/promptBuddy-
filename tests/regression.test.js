@@ -339,7 +339,9 @@ describe("Stage P0 Regression Tests", () => {
 
   // ITEM 2 (P2 / M9): Contrast, heading, and ARIA budget test using Playwright + axe
   test("M9: Accessibility audit satisfies contrast, heading, and ARIA budgets (0 violations)", async () => {
-    const page = await browser.newPage();
+    // Pin the viewport instead of inheriting the driver default: layout-dependent
+    // axe results (scrollbars, wrapping, overlap) must not change per platform.
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     try {
       await page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
 
@@ -359,6 +361,31 @@ describe("Stage P0 Regression Tests", () => {
 
         const budgets = { contrast: 0, heading: 0, aria: 0 };
 
+        // Report the offending selector and colors, not just a count. A bare
+        // "found 1 violations" cannot be acted on without opening the CI log.
+        const detail = (violations) =>
+          violations
+            .map(
+              (v) =>
+                `${v.id} (${v.impact}) x${v.nodes.length}: ` +
+                v.nodes
+                  .map((n) => `${n.target.join(" ")} -> ${n.failureSummary}`)
+                  .join(" | ")
+            )
+            .join("\n");
+
+        // Render-environment probe: distinguishes a real color problem from a
+        // layout difference (font metrics, scrollbars) that moved an element.
+        const env = await page.evaluate(() => {
+          const de = document.documentElement;
+          return {
+            fontFamily: getComputedStyle(document.body).fontFamily,
+            viewport: `${innerWidth}x${innerHeight}`,
+            horizontalOverflow: de.scrollWidth > de.clientWidth,
+            verticalScrollbar: de.scrollHeight > de.clientHeight,
+          };
+        });
+
         const contrastViolations = results.violations.filter((v) => v.id.includes("color-contrast"));
         const headingViolations = results.violations.filter((v) => v.id.includes("heading") || v.id.includes("structure"));
         const ariaViolations = results.violations.filter(
@@ -370,9 +397,13 @@ describe("Stage P0 Regression Tests", () => {
             v.id.includes("listitem")
         );
 
-        assert.equal(contrastViolations.length, budgets.contrast, `Contrast budget exceeded: found ${contrastViolations.length} violations`);
-        assert.equal(headingViolations.length, budgets.heading, `Heading budget exceeded: found ${headingViolations.length} violations`);
-        assert.equal(ariaViolations.length, budgets.aria, `ARIA budget exceeded: found ${ariaViolations.length} violations`);
+        assert.equal(
+          contrastViolations.length,
+          budgets.contrast,
+          `Contrast budget exceeded: found ${contrastViolations.length} violations\n${detail(contrastViolations)}\nenv: ${JSON.stringify(env)}`
+        );
+        assert.equal(headingViolations.length, budgets.heading, `Heading budget exceeded:\n${detail(headingViolations)}`);
+        assert.equal(ariaViolations.length, budgets.aria, `ARIA budget exceeded:\n${detail(ariaViolations)}`);
       }
 
       // Playwright-native DOM budget checks for heading hierarchy and ARIA roles
